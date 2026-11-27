@@ -1,0 +1,163 @@
+# Сценарій перевірки API (розширення "REST Client" для VS Code).
+# Спершу запустіть застосунок: npm run start:dev
+# Службові акаунти створюються автоматично: admin@pharmacy.local / Admin123!, pharmacist@pharmacy.local / Pharm123!
+
+@host = http://localhost:3000
+@patientEmail = patient@example.com
+@patientPassword = strongPassword123
+
+### 1. Реєстрація пацієнта (роль PATIENT) -> 201
+POST {{host}}/auth/register
+Content-Type: application/json
+
+{
+  "email": "{{patientEmail}}",
+  "password": "{{patientPassword}}"
+}
+
+### 2. Повторна реєстрація тієї ж пошти -> 409
+POST {{host}}/auth/register
+Content-Type: application/json
+
+{
+  "email": "{{patientEmail}}",
+  "password": "{{patientPassword}}"
+}
+
+### 3. Слабкий пароль та некоректна пошта -> 400
+POST {{host}}/auth/register
+Content-Type: application/json
+
+{
+  "email": "not-an-email",
+  "password": "123"
+}
+
+### 4. Логін пацієнта: access токен у тілі, refresh у HttpOnly Cookie -> 200
+# @name loginPatient
+POST {{host}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{patientEmail}}",
+  "password": "{{patientPassword}}"
+}
+
+###
+@patientToken = {{loginPatient.response.body.$.accessToken}}
+
+### 5. Профіль поточного користувача -> 200
+GET {{host}}/auth/me
+Authorization: Bearer {{patientToken}}
+
+### 6. Профіль без токена -> 401
+GET {{host}}/auth/me
+
+### 7. Публічний каталог безрецептурних ліків (без токена) -> 200
+GET {{host}}/medicines
+
+### 8. Пацієнт запитує рецептурні ліки -> 403
+GET {{host}}/medicines/prescription
+Authorization: Bearer {{patientToken}}
+
+### 9. Пацієнт намагається додати препарат -> 403
+POST {{host}}/medicines
+Authorization: Bearer {{patientToken}}
+Content-Type: application/json
+
+{
+  "name": "Новий препарат",
+  "price": 100
+}
+
+### 10. Логін фармацевта
+# @name loginPharmacist
+POST {{host}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "pharmacist@pharmacy.local",
+  "password": "Pharm123!"
+}
+
+###
+@pharmacistToken = {{loginPharmacist.response.body.$.accessToken}}
+
+### 11. Фармацевт додає рецептурний препарат -> 201
+# @name createMedicine
+POST {{host}}/medicines
+Authorization: Bearer {{pharmacistToken}}
+Content-Type: application/json
+
+{
+  "name": "Цефтриаксон 1 г",
+  "description": "Антибіотик. Відпускається за рецептом",
+  "price": 210.5,
+  "stock": 25,
+  "requiresPrescription": true
+}
+
+###
+@medicineId = {{createMedicine.response.body.$.id}}
+
+### 12. Фармацевт оновлює препарат -> 200
+PATCH {{host}}/medicines/{{medicineId}}
+Authorization: Bearer {{pharmacistToken}}
+Content-Type: application/json
+
+{
+  "price": 199.9,
+  "stock": 30
+}
+
+### 13. Фармацевт переглядає рецептурні ліки -> 200
+GET {{host}}/medicines/prescription
+Authorization: Bearer {{pharmacistToken}}
+
+### 14. Рецептурний препарат недоступний у публічному каталозі -> 404
+GET {{host}}/medicines/{{medicineId}}
+
+### 15. Фармацевт видаляє препарат -> 204
+DELETE {{host}}/medicines/{{medicineId}}
+Authorization: Bearer {{pharmacistToken}}
+
+### 16. Логін адміністратора
+# @name loginAdmin
+POST {{host}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "admin@pharmacy.local",
+  "password": "Admin123!"
+}
+
+###
+@adminToken = {{loginAdmin.response.body.$.accessToken}}
+
+### 17. Адмін переглядає користувачів -> 200 (фармацевт отримав би 403)
+GET {{host}}/users
+Authorization: Bearer {{adminToken}}
+
+### 18. Фармацевт намагається переглянути користувачів -> 403
+GET {{host}}/users
+Authorization: Bearer {{pharmacistToken}}
+
+### 19. Новий логін пацієнта (cookie refreshToken оновлюється)
+POST {{host}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{patientEmail}}",
+  "password": "{{patientPassword}}"
+}
+
+### 20. Оновлення пари токенів за refresh cookie (ротація) -> 200
+POST {{host}}/auth/refresh
+
+### 21. Вихід: cookie видаляється, хеш у БД очищується -> 200
+# @name logoutPatient
+POST {{host}}/auth/logout
+Authorization: Bearer {{patientToken}}
+
+### 22. Refresh після виходу -> 401
+POST {{host}}/auth/refresh
